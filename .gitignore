@@ -1,0 +1,33 @@
+# Python & Virtualenv
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Local secrets, personal paths & local-only case studies
+local/*
+!local/.env.example
+experiments/case_studies/runs/
+experiments/case_studies/runs_index.jsonl
+experiments/case_studies/HISTORY.md
+experiments/case_studies/*.sqlite
+experiments/probes/*.sqlite
+
+# Heavy raw artifacts & models
+*.safetensors
+*.pt
+*.pth
+*.bin
+*.onnx
+*.pdf
+
+# External reference repos
+reference_repo/*
+!reference_repo/reference_repo_guide.md
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

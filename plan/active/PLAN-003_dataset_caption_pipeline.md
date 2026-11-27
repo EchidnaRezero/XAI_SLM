@@ -1,0 +1,43 @@
+# PLAN-003: Dataset & Caption Production Pipeline (Consumer Workflow)
+
+Created: 2026-11-27  
+Status: Active (Separate Consumer Track — depends on PLAN-001 & PLAN-002)
+
+---
+
+## 1. Goal
+
+`PLAN-001` · `PLAN-002`에서 완성한 `xai_slm` 코어 모듈을 **Consumer 레이어(`pipelines/`)**에서 불러다 써서, 실제 생성 모델(LoRA) 학습용 데이터셋의 **이미지 선별 → 대량 자연어 캡션 생성 → TE 유효성·환각 전수 검수 → 최종 데이터셋 확정**까지 일관된 워크플로를 구축·실행한다.  
+*(도메인별 실제 케이스 설정과 산출물은 `experiments/case_studies/` 및 `local/`에 격리한다.)*
+
+---
+
+## 2. Workflow Stages
+
+### Stage 1. 사전 어휘·포맷 검증 (Colab GPU · Phase 1 Core 호출)
+- `pipelines/validate_captions.py`로 후보 트리거·속성 어휘·캡션 포맷(태그 vs 자연어 vs 하이브리드)을 대상 DiT TE에 통과시켜 **합격 어휘 사전 / 금지어 리스트 / 확정 포맷**을 결정.
+- 결과는 `experiments/case_studies/runs/YYYYMMDD_NN_<slug>/`에 기록.
+
+### Stage 2. 이미지 데이터셋 선별 (로컬)
+- 중복·저해상도·노이즈 컷(3D 혼입, 과도한 모션블러, 비대상 포맷 등) 필터링.
+- 스타일/캐릭터/보조 데이터 간 비율 균형 및 작가·화풍 편향 상한(cap) 적용.
+
+### Stage 3. 대량 자연어 캡션 생성 & 규칙 정규화 (Colab GPU + 로컬 후처리)
+- 선별된 이미지에 VLM 캡셔너(`vLLM` 배치 스크립트 활용)로 자연어 캡션 고속 생성.
+- Stage 1에서 확정한 규칙으로 후처리 정규화:
+  - 고정 앵커(식별·핵심 외형) 강제 주입
+  - 오역·감쇠·과장 유발 금지어 일괄 치환/제거
+
+### Stage 4. 전체 캡션 자동 검수 & 이상치 교정 (Colab GPU · Phase 1·2 Core 호출)
+- 생성된 전체 캡션을 `pipelines/validate_captions.py --no-viz`로 전수 스크리닝 (토큰 분해 · 드리프트 · 프로젝터 게인 · Grounding 점수).
+- 점수 하위 이상치(5~10%)만 `--viz` (3종 히트맵 + Patching/Visual Knockout)로 정밀 확인 후 재캡셔닝 또는 수동 교정.
+- 검수 완료된 최종 데이터셋을 LoRA 학습 파이프라인으로 전달.
+
+---
+
+## 3. Checklist
+- [x] `pipelines/validate_captions.py` 구현 (`xai_slm` 코어 import, `--no-viz` 전수 스크리닝 + 이상치 `--viz` 분기)
+- [x] `pipelines/caption_vllm.py` 대량 VLM 캡션 생성 스크립트 + 규칙 정규화 후처리 스크립트 구현
+- [ ] 로컬 테스트 케이스 설정(`experiments/case_studies/`)으로 Stage 1 사전 검증 실행
+- [ ] Stage 2~4 실행 및 최종 검수 완료 데이터셋 확정
+- [ ] `python -m scripts.tracker.cli sync --check` (`0 error(s)`) 통과
