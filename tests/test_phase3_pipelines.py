@@ -23,11 +23,13 @@ from pipelines.caption_vllm import (
     main as caption_vllm_main,
     normalize_caption,
     normalize_caption_records,
+    prepare_image as vllm_prepare_image,
 )
 from pipelines.validate_captions import (
     CaptionItem,
     ScreeningConfig,
     main as validate_captions_main,
+    prepare_image as val_prepare_image,
     validate_caption_dataset,
 )
 from test_phase1_mock import MockTEAdapter
@@ -232,6 +234,32 @@ class TestPhase3Pipelines(unittest.TestCase):
             self.assertEqual(forward_calls, 2)
             self.assertEqual(len(summary["outlier_reports"]), 1)
             self.assertEqual(len(list((Path(tmp) / "outliers" / "c2").glob("*.png"))), 1)
+
+    def test_prepare_image_resize_and_alpha_compositing(self) -> None:
+        from PIL import Image
+
+        # 240x120 RGBA image: left half transparent, right half opaque red
+        rgba = Image.new("RGBA", (240, 120), (0, 0, 0, 0))
+        for x in range(120, 240):
+            for y in range(120):
+                rgba.putpixel((x, y), (255, 0, 0, 255))
+
+        for fn in (val_prepare_image, vllm_prepare_image):
+            # Downscale longest side to 120 + white background for transparent pixels
+            out_white = fn(rgba, max_image_size=120, alpha_bg="white")
+            self.assertEqual(out_white.mode, "RGB")
+            self.assertEqual(out_white.size, (120, 60))
+            self.assertEqual(out_white.getpixel((5, 5)), (255, 255, 255))
+            self.assertGreater(out_white.getpixel((110, 30))[0], 200)
+
+            # Gray background without upscaling
+            out_gray = fn(rgba, max_image_size=500, alpha_bg="gray")
+            self.assertEqual(out_gray.size, (240, 120))
+            self.assertEqual(out_gray.getpixel((5, 5)), (128, 128, 128))
+
+            # Invalid alpha_bg raises ValueError
+            with self.assertRaises(ValueError):
+                fn(rgba, alpha_bg="purple")
 
 
 if __name__ == "__main__":

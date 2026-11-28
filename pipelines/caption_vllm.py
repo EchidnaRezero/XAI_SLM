@@ -130,6 +130,51 @@ def _write_jsonl(records: Sequence[Mapping[str, Any]], path: str | Path) -> Path
     return out
 
 
+_ALPHA_BG_COLORS: dict[str, tuple[int, int, int]] = {
+    "white": (255, 255, 255),
+    "black": (0, 0, 0),
+    "gray": (128, 128, 128),
+}
+
+
+def prepare_image(
+    image: Any,
+    max_image_size: int | None = None,
+    alpha_bg: str = "white",
+) -> Any:
+    """Composite transparent PIL images onto a solid background and optionally downscale."""
+    if not hasattr(image, "convert") or not hasattr(image, "size"):
+        return image
+
+    from PIL import Image
+
+    img = image
+    has_alpha = img.mode in ("RGBA", "LA") or (
+        img.mode == "P" and "transparency" in getattr(img, "info", {})
+    )
+    if has_alpha:
+        bg_rgb = _ALPHA_BG_COLORS.get(alpha_bg.lower())
+        if bg_rgb is None:
+            raise ValueError(
+                f"Unsupported alpha_bg={alpha_bg!r}. Choose from {tuple(_ALPHA_BG_COLORS)}."
+            )
+        rgba = img.convert("RGBA")
+        canvas = Image.new("RGBA", rgba.size, (*bg_rgb, 255))
+        img = Image.alpha_composite(canvas, rgba).convert("RGB")
+    elif img.mode != "RGB":
+        img = img.convert("RGB")
+
+    if max_image_size is not None and max_image_size > 0:
+        w, h = img.size
+        longest = max(w, h)
+        if longest > max_image_size:
+            scale = max_image_size / float(longest)
+            new_size = (max(1, int(round(w * scale))), max(1, int(round(h * scale))))
+            resample = getattr(getattr(Image, "Resampling", Image), "LANCZOS", Image.BICUBIC)
+            img = img.resize(new_size, resample=resample)
+    return img
+
+
 def generate_captions_vllm(
     image_paths: Sequence[str | Path],
     model_name: str,
@@ -137,6 +182,8 @@ def generate_captions_vllm(
     batch_size: int = 16,
     max_tokens: int = 128,
     temperature: float = 0.0,
+    max_image_size: int | None = None,
+    alpha_bg: str = "white",
     rules: CaptionNormalizationRules | None = None,
     **llm_kwargs: Any,
 ) -> list[dict[str, Any]]:
@@ -153,7 +200,12 @@ def generate_captions_vllm(
         batch_paths = paths[start : start + batch_size]
         inputs = []
         for p in batch_paths:
-            img = Image.open(p).convert("RGB")
+            with Image.open(p) as opened:
+                img = prepare_image(
+                    opened.copy(),
+                    max_image_size=max_image_size,
+                    alpha_bg=alpha_bg,
+                )
             inputs.append({"prompt": prompt, "multi_modal_data": {"image": img}})
         outputs = llm.generate(inputs, sampling_params=sampling)
         for p, out in zip(batch_paths, outputs):
@@ -188,6 +240,18 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--prompt", default="Describe this image in clear, factual natural language.")
     parser.add_argument("--batch-size", type=int, default=16)
     parser.add_argument("--max-tokens", type=int, default=128)
+    parser.add_argument(
+        "--max-image-size",
+        type=int,
+        default=None,
+        help="Optional max longest-side pixel size for downscaling input images (e.g. 1280).",
+    )
+    parser.add_argument(
+        "--alpha-bg",
+        choices=("white", "black", "gray"),
+        default="white",
+        help="Solid background color used when compositing transparent RGBA/LA/P images (default: white).",
+    )
     return parser
 
 
@@ -212,6 +276,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         prompt=args.prompt,
         batch_size=args.batch_size,
         max_tokens=args.max_tokens,
+        max_image_size=args.max_image_size,
+        alpha_bg=args.alpha_bg,
         rules=rules,
     )
     _write_jsonl(records, args.output)

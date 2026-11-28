@@ -58,6 +58,8 @@ class ScreeningConfig:
     max_hallucination_rate: float = 0.25
     top_k_logit_lens: int = 3
     max_phrases: int = 4
+    max_image_size: int | None = None
+    alpha_bg: str = "white"
     include_projector: bool = True
     viz_outliers: bool = True
 
@@ -88,13 +90,63 @@ def _load_caption_items(input_path: str | Path) -> list[CaptionItem]:
     return items
 
 
-def _load_image_if_needed(item: CaptionItem) -> Any | None:
+_ALPHA_BG_COLORS: dict[str, tuple[int, int, int]] = {
+    "white": (255, 255, 255),
+    "black": (0, 0, 0),
+    "gray": (128, 128, 128),
+}
+
+
+def prepare_image(
+    image: Any,
+    max_image_size: int | None = None,
+    alpha_bg: str = "white",
+) -> Any:
+    """Composite transparent PIL images onto a solid background and optionally downscale."""
+    if not hasattr(image, "convert") or not hasattr(image, "size"):
+        return image
+
+    from PIL import Image
+
+    img = image
+    has_alpha = img.mode in ("RGBA", "LA") or (
+        img.mode == "P" and "transparency" in getattr(img, "info", {})
+    )
+    if has_alpha:
+        bg_rgb = _ALPHA_BG_COLORS.get(alpha_bg.lower())
+        if bg_rgb is None:
+            raise ValueError(
+                f"Unsupported alpha_bg={alpha_bg!r}. Choose from {tuple(_ALPHA_BG_COLORS)}."
+            )
+        rgba = img.convert("RGBA")
+        canvas = Image.new("RGBA", rgba.size, (*bg_rgb, 255))
+        img = Image.alpha_composite(canvas, rgba).convert("RGB")
+    elif img.mode != "RGB":
+        img = img.convert("RGB")
+
+    if max_image_size is not None and max_image_size > 0:
+        w, h = img.size
+        longest = max(w, h)
+        if longest > max_image_size:
+            scale = max_image_size / float(longest)
+            new_size = (max(1, int(round(w * scale))), max(1, int(round(h * scale))))
+            resample = getattr(getattr(Image, "Resampling", Image), "LANCZOS", Image.BICUBIC)
+            img = img.resize(new_size, resample=resample)
+    return img
+
+
+def _load_image_if_needed(
+    item: CaptionItem,
+    max_image_size: int | None = None,
+    alpha_bg: str = "white",
+) -> Any | None:
     if item.image is not None:
-        return item.image
+        return prepare_image(item.image, max_image_size=max_image_size, alpha_bg=alpha_bg)
     if item.image_path:
         from PIL import Image
 
-        return Image.open(item.image_path).convert("RGB")
+        with Image.open(item.image_path) as opened:
+            return prepare_image(opened.copy(), max_image_size=max_image_size, alpha_bg=alpha_bg)
     return None
 
 
@@ -235,7 +287,11 @@ def validate_caption_dataset(
 
         grounding_dict: dict[str, Any] | None = None
         if vlm_adapter is not None:
-            img = _load_image_if_needed(item)
+            img = _load_image_if_needed(
+                item,
+                max_image_size=config.max_image_size,
+                alpha_bg=config.alpha_bg,
+            )
             if img is not None:
                 g_res = run_vision_grounding(
                     adapter=vlm_adapter,
@@ -304,7 +360,11 @@ def validate_caption_dataset(
 
             grounding_viz = grounding_by_id.get(oid)
             if grounding_viz is not None:
-                img = _load_image_if_needed(item)
+                img = _load_image_if_needed(
+                    item,
+                    max_image_size=config.max_image_size,
+                    alpha_bg=config.alpha_bg,
+                )
                 if img is not None:
                     heatmaps.update(_render_cached_grounding_heatmaps(grounding_viz, img, o_dir))
 
@@ -371,6 +431,18 @@ def build_arg_parser() -> argparse.ArgumentParser:
         default=4,
         help="Maximum number of phrases per image for VLM Visual Knockout (default: 4).",
     )
+    parser.add_argument(
+        "--max-image-size",
+        type=int,
+        default=None,
+        help="Optional max longest-side pixel size for downscaling VLM input images (e.g. 1280).",
+    )
+    parser.add_argument(
+        "--alpha-bg",
+        choices=("white", "black", "gray"),
+        default="white",
+        help="Solid background color used when compositing transparent RGBA/LA/P images (default: white).",
+    )
     return parser
 
 
@@ -396,6 +468,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     cfg = ScreeningConfig(
         outlier_fraction=args.outlier_fraction,
         max_phrases=args.max_phrases,
+        max_image_size=args.max_image_size,
+        alpha_bg=args.alpha_bg,
         viz_outliers=not args.no_viz,
     )
     validate_caption_dataset(
