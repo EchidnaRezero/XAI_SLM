@@ -35,6 +35,8 @@ def _resolve_layers(model: Any) -> Sequence[Any]:
     """Locate the ordered list of transformer decoder blocks on a Qwen-like model."""
     candidates = [
         ("model", "layers"),
+        ("model", "language_model", "layers"),
+        ("language_model", "layers"),
         ("language_model", "model", "layers"),
         ("transformer", "h"),
         ("layers",),
@@ -57,7 +59,13 @@ def _resolve_layers(model: Any) -> Sequence[Any]:
 
 def _resolve_final_norm(model: Any) -> Any | None:
     """Locate the final layer norm before lm_head if present."""
-    for path in (("model", "norm"), ("language_model", "model", "norm"), ("norm",)):
+    for path in (
+        ("model", "norm"),
+        ("model", "language_model", "norm"),
+        ("language_model", "norm"),
+        ("language_model", "model", "norm"),
+        ("norm",),
+    ):
         obj = model
         found = True
         for attr in path:
@@ -186,15 +194,27 @@ class MossQwen35Adapter(BaseModelAdapter):
     ) -> "MossQwen35Adapter":
         """Load a HuggingFace Qwen model, tokenizer, and optional MOSS ``text_embedder.proj``."""
         import torch
-        from transformers import AutoModelForCausalLM, AutoTokenizer
+        from transformers import AutoConfig, AutoModel, AutoModelForCausalLM, AutoTokenizer
 
         load_dtype = dtype if dtype is not None else torch.bfloat16
         tokenizer = AutoTokenizer.from_pretrained(model_name_or_path, **hf_kwargs)
-        model = AutoModelForCausalLM.from_pretrained(
-            model_name_or_path,
-            torch_dtype=load_dtype,
-            **hf_kwargs,
-        )
+        cfg = AutoConfig.from_pretrained(model_name_or_path, **hf_kwargs)
+        archs = [str(a) for a in (getattr(cfg, "architectures", None) or [])]
+        if any("ForCausalLM" in a for a in archs):
+            model = AutoModelForCausalLM.from_pretrained(
+                model_name_or_path,
+                dtype=load_dtype,
+                **hf_kwargs,
+            )
+        else:
+            full_model = AutoModel.from_pretrained(
+                model_name_or_path,
+                dtype=load_dtype,
+                **hf_kwargs,
+            )
+            model = getattr(full_model, "language_model", full_model)
+            if hasattr(full_model, "visual"):
+                del full_model.visual
         model.to(device)
         model.eval()
         if text_embedder is None and projector_path is not None:
