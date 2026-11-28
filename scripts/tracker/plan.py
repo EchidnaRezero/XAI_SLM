@@ -103,3 +103,32 @@ def check_bilingual(root: Path = REPO_ROOT) -> list[str]:
                 f"[bilingual] H2 section mismatch: {en.name} ({len(en_h2)}) vs {kr.name} ({len(kr_h2)})"
             )
     return errors
+
+
+_DONE_STATUS_RE = re.compile(r"(?im)^status\s*:\s*.*?\b(done|resolved|completed|archived)\b")
+_CHECKED_RE = re.compile(r"(?m)^\s*-\s*\[[xX]\]\s+")
+_UNCHECKED_RE = re.compile(r"(?m)^\s*-\s*\[\s\]\s+")
+
+
+def check_completed_unarchived(root: Path = REPO_ROOT) -> list[str]:
+    """Flag completed plans/interrupts still sitting in plan/active/ or plan/interrupts/."""
+    errors: list[str] = []
+    for bucket in ("active", "interrupts"):
+        bdir = root / "plan" / bucket
+        if not bdir.exists():
+            continue
+        for md in sorted(bdir.glob("*.md")):
+            text = _strip_code_blocks(md.read_text(encoding="utf-8", errors="replace"))
+            rel = md.relative_to(root)
+            if _DONE_STATUS_RE.search(text):
+                errors.append(
+                    f"[plan] Completed {bucket} item not archived (Status done/resolved): {rel}"
+                )
+                continue
+            checked = len(_CHECKED_RE.findall(text))
+            unchecked = len(_UNCHECKED_RE.findall(text))
+            if checked > 0 and unchecked == 0:
+                errors.append(
+                    f"[plan] All {checked} checklist item(s) checked but not archived: {rel}"
+                )
+    return errors

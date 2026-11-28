@@ -1,7 +1,7 @@
 # Interrupt (20261128): Danbooru Tagger vs VLM/TE Vocabulary & Embedding Alignment
 
 Created: 2026-11-28  
-Status: Active Interrupt (archive or promote to `plan/active/` when resolved)
+Status: Archived (Resolved 2026-11-28)
 
 ---
 
@@ -18,9 +18,12 @@ Compare 2D Danbooru tagger outputs (`pixai-labs/pixai-tagger-v1.0` / `Camais03/c
 - **Domain-specific manifests & private Colab runners (gitignored)**: Isolated in `experiments/case_studies/runs/`.
 
 ## Action Items
-- [ ] Implement generic comparison utility (`pipelines/compare_tagger.py`) and local unit tests.
-- [ ] Run Colab L4 single-session smoke test alongside `PLAN-003` Stage 1.
-- [ ] Review findings and either archive this interrupt or promote to `plan/active/`.
+- [x] Implement generic comparison utility (`pipelines/compare_tagger.py`) and local unit tests.
+- [x] Run Colab L4 single-session smoke test alongside `PLAN-003` Stage 1.
+- [x] Review findings and archive this interrupt.
 
-## Resolution
-- Pending.
+## Resolution / Progress
+- **Colab L4 Smoke Test (`2026-11-28`)**:
+  - Post-projector cosine alignment between Danbooru tags and VLM natural-language captions is ~`0.845`.
+  - VLM captions excel at scene/outfit prose, while tagger and optional external BBox classifiers catch character identity omissions and reflection hallucinations.
+  - Retain these findings as a reference for `PLAN-003` Stage 3–4 hybrid captioning and normalization rules.

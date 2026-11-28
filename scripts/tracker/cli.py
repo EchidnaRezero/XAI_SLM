@@ -128,7 +128,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Created {out}")
             return 0
         if args.cmd == "check":
-            errs = plan.check_links() + plan.check_bilingual()
+            errs = plan.check_links() + plan.check_bilingual() + plan.check_completed_unarchived()
             for e in errs:
                 print(e)
             print(f"plan check: {len(errs)} error(s)")
@@ -146,6 +146,7 @@ def main(argv: list[str] | None = None) -> int:
         errs.extend(issue.check_issues())
         errs.extend(plan.check_links())
         errs.extend(plan.check_bilingual())
+        errs.extend(plan.check_completed_unarchived())
         for e in errs:
             print(e)
         print(f"tracker sync: {len(errs)} error(s)")

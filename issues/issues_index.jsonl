@@ -1,0 +1,2 @@
+{"issue_id": "ISSUE-001", "num": 1, "file": "001_vlm_qwen_non_square_grid_and_mask_ratio.md", "title": "ISSUE-001: QwenVLMAdapter Non-Square Grid Fallback and Vision Grounding Top-K Mask Ratio"}
+{"issue_id": "ISSUE-002", "num": 2, "file": "002_qwen35_model_loading_and_hybrid_attn.md", "title": "ISSUE-002: Qwen3_5Model AutoModelForCausalLM Silent Random Init and Hybrid None Attentions"}

@@ -47,6 +47,9 @@ Status: Active (Separate Consumer Track — depends on PLAN-001 & PLAN-002)
   - `--max-image-size`: 선택적 장변 기준 비례 축소 (예: `1280`, 업스케일 금지)
   - `--alpha-bg {white,black,gray}` (기본값 `white`): 투명 채널 포함 `RGBA`/`LA`/`P` 이미지를 단색 배경에 합성 후 `RGB` 변환
   - 로컬 단위 테스트 검증 완료 (`tests/test_phase1_mock.py`, `tests/test_phase2_mock.py`, `tests/test_phase3_pipelines.py` — 12/12 passed, `test_phase3_pipelines.py` 5/5)
-- [ ] 로컬 테스트 케이스 설정(`experiments/case_studies/`)으로 Stage 1 사전 검증 실행
-- [ ] Stage 2~4 실행 및 최종 검수 완료 데이터셋 확정
+- [x] Stage 1 사전 검증 실행 (Colab L4, `2026-11-28`):
+  - `MOSS-Image-Base` TE + `text_embedder.proj`, `ToriiGate-0.5`, `pixai-tagger-v1.0`, `Anima` LLMAdapter 사전 어휘·포맷 및 임베딩 정렬 검증 완료
+  - Qwen-Scope SAE / Activation Patching / Surgical Layer Steering 사전 동작 검증 완료
+- [ ] 오픈 이슈 수정: `QwenVLMAdapter` 비정방(non-square) `image_grid_thw` 처리 + `vision_grounding` mask-ratio 버그 수정
+- [ ] Stage 2~4 데이터셋 선별·대량 캡션 생성·XAI 감사 실행 및 최종 검수 완료 데이터셋 확정
 - [ ] `python -m scripts.tracker.cli sync --check` (`0 error(s)`) 통과
