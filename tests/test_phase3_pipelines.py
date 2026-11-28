@@ -25,6 +25,7 @@ from pipelines.caption_vllm import (
     normalize_caption_records,
     prepare_image as vllm_prepare_image,
 )
+from pipelines.compare_tagger import align_tagger_vs_captions
 from pipelines.validate_captions import (
     CaptionItem,
     ScreeningConfig,
@@ -260,6 +261,38 @@ class TestPhase3Pipelines(unittest.TestCase):
             # Invalid alpha_bg raises ValueError
             with self.assertRaises(ValueError):
                 fn(rgba, alpha_bg="purple")
+
+    def test_compare_tagger_alignment_and_pairwise_cosine(self) -> None:
+        te_adapter = MockTEAdapter(num_layers=4, hidden_dim=8)
+        rows = [
+            {
+                "id": "sample_a",
+                "tags_text": "1girl, blue coat, portrait",
+                "caption": "a girl wearing a blue coat portrait",
+            },
+            {
+                "id": "sample_b",
+                "tags_text": "1girl, red xyz_code, coat",
+                "caption": "a girl wearing red xyz_code coat",
+            },
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            summary = align_tagger_vs_captions(
+                records=rows,
+                te_adapter=te_adapter,
+                output_dir=tmp,
+                use_projector=True,
+                max_tags_per_item=4,
+            )
+            self.assertEqual(summary["count"], 2)
+            self.assertTrue(summary["used_projector"])
+            self.assertEqual(summary["pairwise_ids"], ["sample_a", "sample_b"])
+            self.assertEqual(len(summary["pairwise_cosine_matrix"]), 2)
+            self.assertAlmostEqual(summary["pairwise_cosine_matrix"][0][0], 1.0, places=4)
+            self.assertIsNotNone(summary["items"][0]["tag_vs_caption_cosine"])
+            self.assertGreater(len(summary["items"][0]["tag_survival"]), 0)
+            self.assertTrue((Path(tmp) / "alignment_summary.json").exists())
+            self.assertTrue((Path(tmp) / "alignment_report.md").exists())
 
 
 if __name__ == "__main__":

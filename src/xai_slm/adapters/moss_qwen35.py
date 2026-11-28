@@ -81,6 +81,72 @@ def _resolve_lm_head(model: Any) -> Any | None:
     return None
 
 
+def load_moss_text_projector(
+    checkpoint_path: str,
+    device: str = "cuda",
+    dtype: Any | None = None,
+) -> Any:
+    """Load only ``text_embedder.proj`` (Linear) from a MOSS-Image safetensors file or directory.
+
+    Uses ``safetensors.torch.safe_open`` so the 10 GB DiT transformer does not need to be loaded.
+    """
+    import json
+    from pathlib import Path
+
+    import torch
+    from safetensors import safe_open
+
+    path = Path(checkpoint_path)
+    candidate_files: list[Path] = []
+    if path.is_file():
+        candidate_files = [path]
+    elif path.is_dir():
+        index_file = path / "model.safetensors.index.json"
+        if index_file.exists():
+            weight_map = json.loads(index_file.read_text(encoding="utf-8")).get("weight_map", {})
+            shard_names = {
+                weight_map[k]
+                for k in weight_map
+                if k.endswith("text_embedder.proj.weight") or k.endswith("text_embedder.proj.bias")
+            }
+            candidate_files = [path / s for s in sorted(shard_names) if (path / s).exists()]
+        if not candidate_files:
+            candidate_files = sorted(path.glob("*.safetensors"))
+            if not candidate_files:
+                candidate_files = sorted((path / "transformer").glob("*.safetensors"))
+    else:
+        raise FileNotFoundError(f"Projector checkpoint path not found: {checkpoint_path}")
+
+    weight_tensor = None
+    bias_tensor = None
+    for sf in candidate_files:
+        with safe_open(str(sf), framework="pt", device="cpu") as f:
+            for key in f.keys():
+                if key.endswith("text_embedder.proj.weight") or key == "proj.weight":
+                    weight_tensor = f.get_tensor(key)
+                elif key.endswith("text_embedder.proj.bias") or key == "proj.bias":
+                    bias_tensor = f.get_tensor(key)
+        if weight_tensor is not None:
+            break
+
+    if weight_tensor is None:
+        raise KeyError(
+            f"Could not find 'text_embedder.proj.weight' in {checkpoint_path} "
+            f"(checked {len(candidate_files)} safetensors file(s))."
+        )
+
+    out_features, in_features = int(weight_tensor.shape[0]), int(weight_tensor.shape[1])
+    load_dtype = dtype if dtype is not None else torch.bfloat16
+    linear = torch.nn.Linear(in_features, out_features, bias=bias_tensor is not None)
+    with torch.no_grad():
+        linear.weight.copy_(weight_tensor.to(dtype=load_dtype))
+        if bias_tensor is not None and linear.bias is not None:
+            linear.bias.copy_(bias_tensor.to(dtype=load_dtype))
+    linear.to(device=device, dtype=load_dtype)
+    linear.eval()
+    return linear
+
+
 class MossQwen35Adapter(BaseModelAdapter):
     """Adapter for Qwen3.5-9B Frozen Text Encoder + DiT ``text_embedder`` projector."""
 
@@ -113,11 +179,12 @@ class MossQwen35Adapter(BaseModelAdapter):
         cls,
         model_name_or_path: str,
         text_embedder: Any | None = None,
+        projector_path: str | None = None,
         device: str = "cuda",
         dtype: Any | None = None,
         **hf_kwargs: Any,
     ) -> "MossQwen35Adapter":
-        """Load a HuggingFace Qwen model and tokenizer (intended for GPU environments)."""
+        """Load a HuggingFace Qwen model, tokenizer, and optional MOSS ``text_embedder.proj``."""
         import torch
         from transformers import AutoModelForCausalLM, AutoTokenizer
 
@@ -130,6 +197,12 @@ class MossQwen35Adapter(BaseModelAdapter):
         )
         model.to(device)
         model.eval()
+        if text_embedder is None and projector_path is not None:
+            text_embedder = load_moss_text_projector(
+                projector_path,
+                device=device,
+                dtype=load_dtype,
+            )
         if text_embedder is not None and hasattr(text_embedder, "to"):
             text_embedder.to(device)
             if hasattr(text_embedder, "eval"):

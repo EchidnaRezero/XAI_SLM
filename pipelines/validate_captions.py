@@ -418,6 +418,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Optional HF model path for MossQwen35Adapter (TE-only or combined).",
     )
     parser.add_argument(
+        "--projector-path",
+        default=None,
+        help="Optional MOSS DiT safetensors file/dir to load text_embedder.proj for pass-through gain.",
+    )
+    parser.add_argument(
         "--vlm-path",
         default=None,
         help="Optional HF VLM path for QwenVLMAdapter (VLM-only or combined).",
@@ -456,7 +461,11 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     items = _load_caption_items(args.input)
     te_adapter = (
-        MossQwen35Adapter.from_pretrained(args.model_path, device=args.device)
+        MossQwen35Adapter.from_pretrained(
+            args.model_path,
+            projector_path=args.projector_path,
+            device=args.device,
+        )
         if args.model_path
         else None
     )

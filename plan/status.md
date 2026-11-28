@@ -6,7 +6,7 @@ Last updated: 2026-11-28
 - **[`PLAN-003`](active/PLAN-003_dataset_caption_pipeline.md)**: 별도 Consumer 트랙 — `pipelines/` 코드 구현 및 개선(`validate_captions.py` TE-only/VLM-only 분리 실행 · Pass 1 결과 Pass 2 재사용 · `--max-phrases` 기본값 4, `caption_vllm.py`, 양쪽 이미지 전처리 `--max-image-size` / `--alpha-bg`) 및 로컬 단위 테스트(`test_phase1_mock.py`, `test_phase2_mock.py`, `test_phase3_pipelines.py` 12/12 passed, `test_phase3_pipelines.py` 5/5 포함) 완료; Stage 1~4 실전 실행(Colab GPU + 데이터셋) 대기 중.
 
 ## Active Interrupts
-- (None)
+- **[`20261128_danbooru_tagger_vocab_alignment`](interrupts/20261128_danbooru_tagger_vocab_alignment.md)**: Danbooru Tagger (`pixai-tagger-v1.0` / `camie-tagger-v2`) & optional BBox classifier labels vs. VLM natural-language captions in Frozen TE + DiT Projector (`MossQwen35Adapter`) embedding space.
 
 ## Recent Completions
 - `2026-11-28`: Added image preprocessing options to both `pipelines/validate_captions.py` and `pipelines/caption_vllm.py` (`--max-image-size` optional longest-side proportional downscaling, e.g. `1280`, never upscales; `--alpha-bg {white,black,gray}`, default `white`, compositing transparent `RGBA`/`LA`/`P` images onto a solid background before `RGB` conversion); local unit tests 12/12 passed (`test_phase1_mock.py`, `test_phase2_mock.py`, `test_phase3_pipelines.py` 5/5).
