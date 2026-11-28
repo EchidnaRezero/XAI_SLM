@@ -1,10 +1,10 @@
-"""Consumer pipeline for bulk caption screening (--no-viz) and outlier deep inspection (--viz).
+"""Consumer pipeline for sample/batch caption XAI audit (--no-viz) and outlier deep inspection (--viz).
 
 Imports core diagnostic modules from ``xai_slm`` without embedding dataset-specific
 rules. Supports:
   - Stage 1: Vocabulary / trigger / format pre-validation against a Frozen DiT TE.
-  - Stage 4: Full-dataset ``--no-viz`` screening + automatic ``--viz`` deep inspection
-    for the worst ``outlier_fraction`` (default 10%) of captions.
+  - Stage 4: Sample/suspect-subset ``--no-viz`` XAI audit (TE-only or VLM-only) +
+    automatic ``--viz`` deep inspection for the worst ``outlier_fraction`` (default 10%).
 """
 
 from __future__ import annotations
@@ -46,7 +46,7 @@ class CaptionItem:
 
 @dataclass
 class ScreeningConfig:
-    """Thresholds and options for bulk screening and outlier selection."""
+    """Thresholds and options for sample/batch XAI audit and outlier selection."""
 
     concept_prompts: dict[str, str] = field(default_factory=dict)
     concept_vectors: dict[str, Any] = field(default_factory=dict)
@@ -408,7 +408,7 @@ def validate_caption_dataset(
 
 def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Validate dataset captions with xai_slm (--no-viz bulk screening + --viz outliers)."
+        description="Audit sample/batch captions with xai_slm (--no-viz scoring + --viz outliers)."
     )
     parser.add_argument("--input", required=True, help="Path to captions JSON or JSONL file.")
     parser.add_argument("--output-dir", required=True, help="Directory to save screening reports.")

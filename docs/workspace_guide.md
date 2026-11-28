@@ -48,7 +48,7 @@ XAI_SLM/                               # Git repository root
 
 ### ① Core (`src/xai_slm/`) vs Consumer (`pipelines/`)
 - **`src/xai_slm/`**: Universal SLM/VLM XAI·MI library. Never hardcode dataset-specific rules or character/domain tags here.
-- **`pipelines/`**: Practical workflows that `import xai_slm` for prompt validation, bulk VLM caption QA, or fine-tuning evaluation.
+- **`pipelines/`**: Practical workflows that `import xai_slm` for prompt validation, VLM caption sample QA/audit, or fine-tuning evaluation.
 
 ### ② `docs/` vs `plan/`
 - **`docs/`**: Direction (`direction.md`), architecture (`architecture.md`), workspace routing (`workspace_guide.md`), management spec (`project_management.md`).

@@ -7,7 +7,7 @@ Status: Active (Separate Consumer Track — depends on PLAN-001 & PLAN-002)
 
 ## 1. Goal
 
-`PLAN-001` · `PLAN-002`에서 완성한 `xai_slm` 코어 모듈을 **Consumer 레이어(`pipelines/`)**에서 불러다 써서, 실제 생성 모델(LoRA) 학습용 데이터셋의 **이미지 선별 → 대량 자연어 캡션 생성 → TE 유효성·환각 전수 검수 → 최종 데이터셋 확정**까지 일관된 워크플로를 구축·실행한다.  
+`PLAN-001` · `PLAN-002`에서 완성한 `xai_slm` 코어 모듈을 **Consumer 레이어(`pipelines/`)**에서 불러다 써서, 실제 생성 모델(LoRA) 학습용 데이터셋의 **이미지 선별 → 대량 자연어 캡션 생성·규칙 정규화 → 소량 샘플·이상치 XAI 감사(TE/VLM 분리) 및 규칙 보정 → 최종 데이터셋 확정**까지 일관된 워크플로를 구축·실행한다.  
 *(도메인별 실제 케이스 설정과 산출물은 `experiments/case_studies/` 및 `local/`에 격리한다.)*
 
 ---
@@ -28,15 +28,15 @@ Status: Active (Separate Consumer Track — depends on PLAN-001 & PLAN-002)
   - 고정 앵커(식별·핵심 외형) 강제 주입
   - 오역·감쇠·과장 유발 금지어 일괄 치환/제거
 
-### Stage 4. 전체 캡션 자동 검수 & 이상치 교정 (Colab GPU · Phase 1·2 Core 호출)
-- 생성된 전체 캡션을 `pipelines/validate_captions.py --no-viz`로 전수 스크리닝 (토큰 분해 · 드리프트 · 프로젝터 게인 · Grounding 점수).
-- 점수 하위 이상치(5~10%)만 `--viz` (3종 히트맵 + Patching/Visual Knockout)로 정밀 확인 후 재캡셔닝 또는 수동 교정.
-- 검수 완료된 최종 데이터셋을 LoRA 학습 파이프라인으로 전달.
+### Stage 4. 소량 샘플·이상치 XAI 감사 & 규칙 보정 (Colab GPU · Phase 1·2 Core 분리 호출)
+- 대표 샘플 또는 의심 이상치(예: 수 건~수십 건 규모)를 대상으로 `pipelines/validate_captions.py --no-viz`를 TE-only / VLM-only로 분리 실행 (`--max-image-size 1280` · `--alpha-bg` · `--max-phrases 2~4` 활용, 토큰 분해 · 드리프트 · 프로젝터 게인 · Grounding 점수 산출).
+- 점수 하위 최악 이상치만 `--viz` (3종 히트맵 + Patching/Visual Knockout)로 정밀 진단.
+- 진단에서 발견된 드리프트·환각 패턴을 Stage 3 프롬프트 및 정규화 규칙에 환류해 전체 데이터셋을 일괄 보정하고, 최종 데이터셋을 LoRA 학습 파이프라인으로 전달.
 
 ---
 
 ## 3. Checklist
-- [x] `pipelines/validate_captions.py` 구현 (`xai_slm` 코어 import, `--no-viz` 전수 스크리닝 + 이상치 `--viz` 분기)
+- [x] `pipelines/validate_captions.py` 구현 (`xai_slm` 코어 import, 샘플·배치 XAI 감사(`--no-viz`) + 이상치(`--viz`) 분기)
 - [x] `pipelines/validate_captions.py` & `src/xai_slm/modules/vision_grounding.py` 개선 (`2026-11-28`):
   - TE-only / VLM-only 분리 실행 지원 (`--model-path`, `--vlm-path` 모두 선택 입력·최소 1개 필수, `te_adapter=None` 허용)
   - Pass 1 `TrajectoryResult` / `VisionGroundingResult`를 Pass 2에서 재사용해 모델 재추론 제거
