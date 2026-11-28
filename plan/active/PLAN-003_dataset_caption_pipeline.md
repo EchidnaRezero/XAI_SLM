@@ -37,6 +37,11 @@ Status: Active (Separate Consumer Track — depends on PLAN-001 & PLAN-002)
 
 ## 3. Checklist
 - [x] `pipelines/validate_captions.py` 구현 (`xai_slm` 코어 import, `--no-viz` 전수 스크리닝 + 이상치 `--viz` 분기)
+- [x] `pipelines/validate_captions.py` & `src/xai_slm/modules/vision_grounding.py` 개선 (`2026-11-28`):
+  - TE-only / VLM-only 분리 실행 지원 (`--model-path`, `--vlm-path` 모두 선택 입력·최소 1개 필수, `te_adapter=None` 허용)
+  - Pass 1 `TrajectoryResult` / `VisionGroundingResult`를 Pass 2에서 재사용해 모델 재추론 제거
+  - `--max-phrases`(기본값 4) 추가 및 `run_vision_grounding` / `run_vision_grounding_batch`에 `max_phrases` 노출
+  - 로컬 단위 테스트 검증 완료 (`tests/test_phase1_mock.py`, `tests/test_phase2_mock.py`, `tests/test_phase3_pipelines.py` — 11/11 passed, `test_phase3_pipelines.py` 4/4)
 - [x] `pipelines/caption_vllm.py` 대량 VLM 캡션 생성 스크립트 + 규칙 정규화 후처리 스크립트 구현
 - [ ] 로컬 테스트 케이스 설정(`experiments/case_studies/`)으로 Stage 1 사전 검증 실행
 - [ ] Stage 2~4 실행 및 최종 검수 완료 데이터셋 확정

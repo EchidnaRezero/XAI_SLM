@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import re
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -25,8 +26,8 @@ if str(_SRC_DIR) not in sys.path:
 
 from xai_slm.adapters.base import BaseModelAdapter, ForwardResult
 from xai_slm.modules.causal_patch import run_causal_patch
-from xai_slm.modules.trajectory import run_trajectory
-from xai_slm.modules.vision_grounding import run_vision_grounding
+from xai_slm.modules.trajectory import TrajectoryResult, run_trajectory
+from xai_slm.modules.vision_grounding import VisionGroundingResult, run_vision_grounding
 from xai_slm.viz.report import export_json_report, export_markdown_report
 
 
@@ -56,6 +57,7 @@ class ScreeningConfig:
     max_subword_ratio: float = 2.5
     max_hallucination_rate: float = 0.25
     top_k_logit_lens: int = 3
+    max_phrases: int = 4
     include_projector: bool = True
     viz_outliers: bool = True
 
@@ -97,7 +99,7 @@ def _load_image_if_needed(item: CaptionItem) -> Any | None:
 
 
 def _compute_health_score(
-    traj_dict: dict[str, Any],
+    traj_dict: dict[str, Any] | None,
     grounding_dict: dict[str, Any] | None,
     cfg: ScreeningConfig,
 ) -> tuple[float, list[str]]:
@@ -105,30 +107,31 @@ def _compute_health_score(
     flags: list[str] = []
     score = 1.0
 
-    # 1. Subword fragmentation check
-    decomps = traj_dict.get("subword_decompositions") or []
-    if decomps:
-        max_subwords = max(int(d["subword_count"]) for d in decomps)
-        if max_subwords > cfg.max_subword_ratio:
-            flags.append(f"high_subword_split:{max_subwords}")
-            score -= 0.15 * (max_subwords - cfg.max_subword_ratio)
+    if traj_dict is not None:
+        # 1. Subword fragmentation check
+        decomps = traj_dict.get("subword_decompositions") or []
+        if decomps:
+            max_subwords = max(int(d["subword_count"]) for d in decomps)
+            if max_subwords > cfg.max_subword_ratio:
+                flags.append(f"high_subword_split:{max_subwords}")
+                score -= 0.15 * (max_subwords - cfg.max_subword_ratio)
 
-    # 2. Projector pass-through gain check
-    proj = traj_dict.get("projector_gain")
-    if proj:
-        phrase_gains = list((proj.get("phrase_mean_gain") or {}).values())
-        token_gains = proj.get("token_gains") or []
-        min_gain = min(phrase_gains) if phrase_gains else (min(token_gains) if token_gains else 1.0)
-        if min_gain < cfg.min_projector_gain:
-            flags.append(f"low_projector_gain:{min_gain:.3f}")
-            score -= (cfg.min_projector_gain - min_gain)
+        # 2. Projector pass-through gain check
+        proj = traj_dict.get("projector_gain")
+        if proj:
+            phrase_gains = list((proj.get("phrase_mean_gain") or {}).values())
+            token_gains = proj.get("token_gains") or []
+            min_gain = min(phrase_gains) if phrase_gains else (min(token_gains) if token_gains else 1.0)
+            if min_gain < cfg.min_projector_gain:
+                flags.append(f"low_projector_gain:{min_gain:.3f}")
+                score -= (cfg.min_projector_gain - min_gain)
 
-    # 3. Mean drift penalty (higher positive drift -> lower health)
-    drift_mat = traj_dict.get("drift_matrix") or []
-    if drift_mat:
-        last_layer_vals = drift_mat[-1]
-        mean_drift = sum(last_layer_vals) / max(len(last_layer_vals), 1)
-        score -= 0.25 * max(0.0, mean_drift)
+        # 3. Mean drift penalty (higher positive drift -> lower health)
+        drift_mat = traj_dict.get("drift_matrix") or []
+        if drift_mat:
+            last_layer_vals = drift_mat[-1]
+            mean_drift = sum(last_layer_vals) / max(len(last_layer_vals), 1)
+            score -= 0.25 * max(0.0, mean_drift)
 
     # 4. VLM hallucination rate check
     if grounding_dict is not None:
@@ -140,39 +143,95 @@ def _compute_health_score(
     return round(float(score), 6), flags
 
 
+def _render_cached_trajectory_heatmap(
+    traj: TrajectoryResult,
+    output_dir: Path,
+) -> str:
+    """Render Layer x Token heatmap from a cached Pass 1 TrajectoryResult without re-running the model."""
+    from xai_slm.viz.heatmaps import render_layer_token_heatmap
+
+    out_path = output_dir / "trajectory_layer_token_heatmap.png"
+    saved = render_layer_token_heatmap(
+        matrix=traj.drift_matrix,
+        tokens=traj.tokens,
+        layers=traj.layers,
+        output_path=out_path,
+        title=f"Layer x Token Trajectory ({traj.drift_metric_name})",
+        value_label=traj.drift_metric_name,
+    )
+    traj.heatmap_path = str(saved)
+    return traj.heatmap_path
+
+
+def _render_cached_grounding_heatmaps(
+    grounding: VisionGroundingResult,
+    image: Any,
+    output_dir: Path,
+) -> dict[str, str]:
+    """Render Image Spatial heatmaps from a cached Pass 1 VisionGroundingResult without re-running VLM."""
+    from xai_slm.viz.heatmaps import render_image_spatial_heatmap
+
+    rendered: dict[str, str] = {}
+    for idx, phrase_res in enumerate(grounding.phrases):
+        safe_slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", phrase_res.phrase).strip("_") or f"phrase_{idx}"
+        out_path = output_dir / f"grounding_spatial_{idx:02d}_{safe_slug}.png"
+        saved = render_image_spatial_heatmap(
+            image=image,
+            spatial_map=phrase_res.spatial_attn_map,
+            output_path=out_path,
+            title=f"Vision Grounding: '{phrase_res.phrase}' [{phrase_res.label.upper()}]",
+            mask_boxes=[phrase_res.knockout_bbox],
+        )
+        phrase_res.heatmap_path = str(saved)
+        rendered[f"Vision Spatial ({phrase_res.phrase})"] = phrase_res.heatmap_path
+    return rendered
+
+
 def validate_caption_dataset(
     items: Sequence[CaptionItem],
-    te_adapter: BaseModelAdapter,
-    output_dir: str | Path,
+    te_adapter: BaseModelAdapter | None = None,
+    output_dir: str | Path = ".",
     cfg: ScreeningConfig | None = None,
     vlm_adapter: BaseModelAdapter | None = None,
     patch_score_fn: Callable[[ForwardResult], float] | None = None,
 ) -> dict[str, Any]:
-    """Run Pass 1 (--no-viz) screening over all captions and Pass 2 (--viz) on outliers."""
+    """Run Pass 1 (--no-viz) screening over all captions and Pass 2 (--viz) on outliers.
+
+    Supports TE-only, VLM-only, or combined runs. Pass 2 reuses Pass 1 trajectory and
+    grounding results so models are not re-evaluated just to render outlier heatmaps.
+    """
+    if te_adapter is None and vlm_adapter is None:
+        raise ValueError("At least one of te_adapter or vlm_adapter must be provided.")
+
     config = cfg or ScreeningConfig()
     out_root = Path(output_dir)
     out_root.mkdir(parents=True, exist_ok=True)
 
     screened: list[dict[str, Any]] = []
     item_by_id: dict[str, CaptionItem] = {}
+    traj_by_id: dict[str, TrajectoryResult] = {}
+    grounding_by_id: dict[str, VisionGroundingResult] = {}
 
     # Pass 1: Fast --no-viz screening across all captions
     for item in items:
         item_by_id[item.id] = item
-        traj = run_trajectory(
-            adapter=te_adapter,
-            text=item.caption,
-            target_phrases=item.target_phrases or None,
-            concept_vectors=config.concept_vectors or None,
-            concept_prompts=config.concept_prompts or None,
-            intended_concept=config.intended_concept,
-            prior_concept=config.prior_concept,
-            top_k_logit_lens=config.top_k_logit_lens,
-            include_projector=config.include_projector,
-            no_viz=True,
-            output_dir=None,
-        )
-        traj_dict = traj.to_dict()
+        traj_dict: dict[str, Any] | None = None
+        if te_adapter is not None:
+            traj = run_trajectory(
+                adapter=te_adapter,
+                text=item.caption,
+                target_phrases=item.target_phrases or None,
+                concept_vectors=config.concept_vectors or None,
+                concept_prompts=config.concept_prompts or None,
+                intended_concept=config.intended_concept,
+                prior_concept=config.prior_concept,
+                top_k_logit_lens=config.top_k_logit_lens,
+                include_projector=config.include_projector,
+                no_viz=True,
+                output_dir=None,
+            )
+            traj_by_id[item.id] = traj
+            traj_dict = traj.to_dict()
 
         grounding_dict: dict[str, Any] | None = None
         if vlm_adapter is not None:
@@ -183,9 +242,11 @@ def validate_caption_dataset(
                     image=img,
                     prompt=item.vlm_prompt,
                     target_phrases=item.target_phrases or None,
+                    max_phrases=config.max_phrases,
                     no_viz=True,
                     output_dir=None,
                 )
+                grounding_by_id[item.id] = g_res
                 grounding_dict = g_res.to_dict()
 
         health_score, flags = _compute_health_score(traj_dict, grounding_dict, config)
@@ -209,7 +270,7 @@ def validate_caption_dataset(
     )
     outlier_ids = [r["id"] for r in ranked[:n_outliers]]
 
-    # Pass 2: Optional --viz deep inspection for outliers only
+    # Pass 2: Optional --viz deep inspection for outliers only (reuses Pass 1 results)
     outlier_reports: list[dict[str, Any]] = []
     if config.viz_outliers and outlier_ids:
         for oid in outlier_ids:
@@ -217,22 +278,16 @@ def validate_caption_dataset(
             o_dir = out_root / "outliers" / oid
             o_dir.mkdir(parents=True, exist_ok=True)
 
-            traj_viz = run_trajectory(
-                adapter=te_adapter,
-                text=item.caption,
-                target_phrases=item.target_phrases or None,
-                concept_vectors=config.concept_vectors or None,
-                concept_prompts=config.concept_prompts or None,
-                intended_concept=config.intended_concept,
-                prior_concept=config.prior_concept,
-                top_k_logit_lens=config.top_k_logit_lens,
-                include_projector=config.include_projector,
-                no_viz=False,
-                output_dir=o_dir,
-            )
+            heatmaps: dict[str, str] = {}
+
+            traj_viz = traj_by_id.get(oid)
+            if traj_viz is not None:
+                heatmaps["Trajectory Layer x Token"] = _render_cached_trajectory_heatmap(
+                    traj_viz, o_dir
+                )
 
             causal_viz = None
-            if item.clean_caption is not None and patch_score_fn is not None:
+            if te_adapter is not None and item.clean_caption is not None and patch_score_fn is not None:
                 causal_viz = run_causal_patch(
                     adapter=te_adapter,
                     clean_text=item.clean_caption,
@@ -242,31 +297,16 @@ def validate_caption_dataset(
                     no_viz=False,
                     output_dir=o_dir,
                 )
+                if causal_viz.attn_heatmap_path:
+                    heatmaps["Attention Token x Token"] = causal_viz.attn_heatmap_path
+                if causal_viz.patch_heatmap_path:
+                    heatmaps["Patching Layer x Token"] = causal_viz.patch_heatmap_path
 
-            grounding_viz = None
-            if vlm_adapter is not None:
+            grounding_viz = grounding_by_id.get(oid)
+            if grounding_viz is not None:
                 img = _load_image_if_needed(item)
                 if img is not None:
-                    grounding_viz = run_vision_grounding(
-                        adapter=vlm_adapter,
-                        image=img,
-                        prompt=item.vlm_prompt,
-                        target_phrases=item.target_phrases or None,
-                        no_viz=False,
-                        output_dir=o_dir,
-                    )
-
-            heatmaps: dict[str, str] = {}
-            if traj_viz.heatmap_path:
-                heatmaps["Trajectory Layer x Token"] = traj_viz.heatmap_path
-            if causal_viz and causal_viz.attn_heatmap_path:
-                heatmaps["Attention Token x Token"] = causal_viz.attn_heatmap_path
-            if causal_viz and causal_viz.patch_heatmap_path:
-                heatmaps["Patching Layer x Token"] = causal_viz.patch_heatmap_path
-            if grounding_viz:
-                for p in grounding_viz.phrases:
-                    if p.heatmap_path:
-                        heatmaps[f"Vision Spatial ({p.phrase})"] = p.heatmap_path
+                    heatmaps.update(_render_cached_grounding_heatmaps(grounding_viz, img, o_dir))
 
             md_path = o_dir / "report.md"
             export_markdown_report(
@@ -280,9 +320,9 @@ def validate_caption_dataset(
             json_path = export_json_report(
                 {
                     "id": oid,
-                    "trajectory": traj_viz.to_dict(),
-                    "causal": causal_viz.to_dict() if causal_viz else None,
-                    "grounding": grounding_viz.to_dict() if grounding_viz else None,
+                    "trajectory": traj_viz.to_dict() if traj_viz is not None else None,
+                    "causal": causal_viz.to_dict() if causal_viz is not None else None,
+                    "grounding": grounding_viz.to_dict() if grounding_viz is not None else None,
                 },
                 o_dir / "report.json",
             )
@@ -312,21 +352,42 @@ def build_arg_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--input", required=True, help="Path to captions JSON or JSONL file.")
     parser.add_argument("--output-dir", required=True, help="Directory to save screening reports.")
-    parser.add_argument("--model-path", required=True, help="HF model path for MossQwen35Adapter.")
-    parser.add_argument("--vlm-path", default=None, help="Optional HF VLM path for QwenVLMAdapter.")
+    parser.add_argument(
+        "--model-path",
+        default=None,
+        help="Optional HF model path for MossQwen35Adapter (TE-only or combined).",
+    )
+    parser.add_argument(
+        "--vlm-path",
+        default=None,
+        help="Optional HF VLM path for QwenVLMAdapter (VLM-only or combined).",
+    )
     parser.add_argument("--device", default="cuda", help="Device for model loading (e.g. cuda).")
     parser.add_argument("--no-viz", action="store_true", help="Skip Pass 2 outlier visualizations.")
     parser.add_argument("--outlier-fraction", type=float, default=0.10, help="Fraction of worst items to inspect.")
+    parser.add_argument(
+        "--max-phrases",
+        type=int,
+        default=4,
+        help="Maximum number of phrases per image for VLM Visual Knockout (default: 4).",
+    )
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_arg_parser().parse_args(argv)
+    if not args.model_path and not args.vlm_path:
+        raise ValueError("At least one of --model-path or --vlm-path must be provided.")
+
     from xai_slm.adapters.moss_qwen35 import MossQwen35Adapter
     from xai_slm.adapters.vlm_qwen import QwenVLMAdapter
 
     items = _load_caption_items(args.input)
-    te_adapter = MossQwen35Adapter.from_pretrained(args.model_path, device=args.device)
+    te_adapter = (
+        MossQwen35Adapter.from_pretrained(args.model_path, device=args.device)
+        if args.model_path
+        else None
+    )
     vlm_adapter = (
         QwenVLMAdapter.from_pretrained(args.vlm_path, device=args.device)
         if args.vlm_path
@@ -334,6 +395,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     cfg = ScreeningConfig(
         outlier_fraction=args.outlier_fraction,
+        max_phrases=args.max_phrases,
         viz_outliers=not args.no_viz,
     )
     validate_caption_dataset(

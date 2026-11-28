@@ -27,6 +27,7 @@ from pipelines.caption_vllm import (
 from pipelines.validate_captions import (
     CaptionItem,
     ScreeningConfig,
+    main as validate_captions_main,
     validate_caption_dataset,
 )
 from test_phase1_mock import MockTEAdapter
@@ -146,6 +147,91 @@ class TestPhase3Pipelines(unittest.TestCase):
             self.assertTrue(Path(rep["report_md"]).exists())
             self.assertTrue(Path(rep["report_json"]).exists())
             self.assertGreaterEqual(len(list((Path(tmp) / "outliers" / "bad_02").glob("*.png"))), 3)
+
+    def test_vlm_only_mode_cache_reuse_and_max_phrases(self) -> None:
+        vlm_adapter = MockVLMAdapter(grid_shape=(2, 2))
+        img = _make_test_image(64, 64)
+
+        call_count = 0
+        orig_gen = vlm_adapter.generate_with_vision_attn
+
+        def counting_gen(*args, **kwargs):
+            nonlocal call_count
+            call_count += 1
+            return orig_gen(*args, **kwargs)
+
+        vlm_adapter.generate_with_vision_attn = counting_gen  # type: ignore[method-assign]
+
+        items = [
+            CaptionItem(
+                id="img_01",
+                caption="dummy",
+                target_phrases=["red", "coat", "portrait"],
+                image=img,
+            ),
+        ]
+
+        # VLM-only (te_adapter=None), max_phrases=1 -> 1 base + 1 knockout = 2 calls total (no Pass 2 re-inference)
+        with tempfile.TemporaryDirectory() as tmp:
+            summary = validate_caption_dataset(
+                items=items,
+                te_adapter=None,
+                vlm_adapter=vlm_adapter,
+                output_dir=tmp,
+                cfg=ScreeningConfig(
+                    outlier_fraction=1.0,
+                    max_phrases=1,
+                    viz_outliers=True,
+                ),
+            )
+            self.assertEqual(call_count, 2)
+            self.assertEqual(summary["total_captions"], 1)
+            self.assertIsNone(summary["items"][0]["trajectory"])
+            self.assertEqual(len(summary["items"][0]["grounding"]["phrases"]), 1)
+            self.assertEqual(len(summary["outlier_reports"]), 1)
+            self.assertEqual(len(list((Path(tmp) / "outliers" / "img_01").glob("*.png"))), 1)
+
+        # Validation error when neither adapter/model is provided
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(ValueError):
+                validate_caption_dataset(items=items, te_adapter=None, vlm_adapter=None, output_dir=tmp)
+            with self.assertRaises(ValueError):
+                validate_captions_main(["--input", "dummy.json", "--output-dir", tmp])
+
+    def test_te_only_pass2_reuses_pass1_without_reinference(self) -> None:
+        te_adapter = MockTEAdapter(num_layers=4, hidden_dim=8)
+        forward_calls = 0
+        orig_fwd = te_adapter.forward_with_hooks
+
+        def counting_fwd(*args, **kwargs):
+            nonlocal forward_calls
+            forward_calls += 1
+            return orig_fwd(*args, **kwargs)
+
+        te_adapter.forward_with_hooks = counting_fwd  # type: ignore[method-assign]
+
+        items = [
+            CaptionItem(id="c1", caption="blue coat portrait", target_phrases=["coat"]),
+            CaptionItem(id="c2", caption="red xyz_code coat", target_phrases=["xyz_code"]),
+        ]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            summary = validate_caption_dataset(
+                items=items,
+                te_adapter=te_adapter,
+                output_dir=tmp,
+                cfg=ScreeningConfig(
+                    concept_vectors={"intended": te_adapter.intended_vec, "prior": te_adapter.prior_vec},
+                    intended_concept="intended",
+                    prior_concept="prior",
+                    outlier_fraction=0.5,
+                    viz_outliers=True,
+                ),
+            )
+            # Only 2 forward passes (1 per item in Pass 1); Pass 2 renders from cached TrajectoryResult
+            self.assertEqual(forward_calls, 2)
+            self.assertEqual(len(summary["outlier_reports"]), 1)
+            self.assertEqual(len(list((Path(tmp) / "outliers" / "c2").glob("*.png"))), 1)
 
 
 if __name__ == "__main__":

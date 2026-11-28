@@ -145,6 +145,7 @@ def run_vision_grounding(
     target_phrases: Sequence[str] | None = None,
     phrase_bboxes: Mapping[str, tuple[float, float, float, float]] | None = None,
     max_new_tokens: int = 32,
+    max_phrases: int = 8,
     top_k_patches: int = 2,
     drop_threshold: float = 0.25,
     fill_mode: str = "mean",
@@ -159,11 +160,10 @@ def run_vision_grounding(
         max_new_tokens=max_new_tokens,
     )
 
-    phrases = (
-        list(target_phrases)
-        if target_phrases is not None
-        else _auto_extract_phrases(base_res.generated_text)
-    )
+    if target_phrases is not None:
+        phrases = list(target_phrases)[:max_phrases] if max_phrases > 0 else list(target_phrases)
+    else:
+        phrases = _auto_extract_phrases(base_res.generated_text, max_phrases=max_phrases)
 
     phrase_results: list[PhraseGroundingResult] = []
     for idx, phrase in enumerate(phrases):
@@ -264,6 +264,7 @@ def run_vision_grounding_batch(
     adapter: BaseModelAdapter,
     items: Sequence[Mapping[str, Any]],
     max_new_tokens: int = 32,
+    max_phrases: int = 8,
     top_k_patches: int = 2,
     drop_threshold: float = 0.25,
     no_viz: bool = True,
@@ -283,6 +284,7 @@ def run_vision_grounding_batch(
             target_phrases=item.get("target_phrases"),
             phrase_bboxes=item.get("phrase_bboxes"),
             max_new_tokens=max_new_tokens,
+            max_phrases=max_phrases,
             top_k_patches=top_k_patches,
             drop_threshold=drop_threshold,
             no_viz=no_viz,
